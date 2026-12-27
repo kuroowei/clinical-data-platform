@@ -23,10 +23,27 @@ db.exec(`
   CREATE TABLE observations (pid TEXT, date TEXT, code TEXT, description TEXT, value TEXT, units TEXT);
   CREATE TABLE rejections (file TEXT, line INTEGER, reason TEXT);
   CREATE TABLE fixes (file TEXT, line INTEGER, rule TEXT);
+  CREATE TABLE rule_counts (file TEXT, rule TEXT, rows INTEGER);
 `);
 const reject = db.prepare('INSERT INTO rejections VALUES (?, ?, ?)');
 const fix = db.prepare('INSERT INTO fixes VALUES (?, ?, ?)');
 const patients = new Map<string, { pid: string; birth: string }>();
+
+// Rules that apply to very many rows are counted in total, not logged line by line.
+const counts = new Map<string, number>();
+function tally(file: string, rule: string) {
+  const id = `${file}|${rule}`;
+  counts.set(id, (counts.get(id) ?? 0) + 1);
+}
+
+const DATE_COLUMNS = ['BIRTHDATE', 'DEATHDATE', 'START', 'STOP', 'DATE'];
+
+// Counts the normalisation applied to a row that was accepted.
+function tallyRow(file: string, row: Row) {
+  if (DATE_COLUMNS.some((c) => row[c]?.includes('T'))) tally(file, 'timestamp reduced to calendar date');
+  if (row.STOP === '') tally(file, 'blank stop date kept as empty');
+  if (row.DEATHDATE === '') tally(file, 'blank death date kept as empty');
+}
 
 // Unit labels that mean the same thing, or are known to be mislabelled.
 // Values are never changed: the numbers already use the target unit.
@@ -90,10 +107,14 @@ async function load(table: string, columns: string[], map: Mapper) {
       continue;
     }
     let result: Value[] | string;
+    let row: Row | null = null;
     const hash = createHash('sha1').update(JSON.stringify(record)).digest('base64');
     if (record.length !== header.length) result = 'wrong number of columns';
     else if (seen.has(hash)) result = 'exact duplicate row';
-    else result = map(Object.fromEntries(header.map((h, i) => [h, record[i].trim()])), info.lines);
+    else {
+      row = Object.fromEntries(header.map((h, i) => [h, record[i].trim()])) as Row;
+      result = map(row, info.lines);
+    }
     seen.add(hash);
 
     if (typeof result === 'string') {
@@ -102,6 +123,7 @@ async function load(table: string, columns: string[], map: Mapper) {
     } else {
       insert ??= db.prepare(`INSERT INTO ${table} VALUES (${result.map(() => '?').join(',')})`);
       insert.run(...result);
+      if (row) tallyRow(file, row);
       loaded++;
     }
   }
@@ -151,7 +173,10 @@ await load('conditions', ['START', 'STOP', 'PATIENT', 'CODE', 'DESCRIPTION'], (r
 
 await load('medications', ['START', 'STOP', 'PATIENT', 'CODE', 'DESCRIPTION'], (row, line) => {
   const result = period('medications.csv', row, line);
-  return typeof result === 'string' ? result : [...result, genericName(row.DESCRIPTION)];
+  if (typeof result === 'string') return result;
+  const generic = genericName(row.DESCRIPTION);
+  if (generic !== row.DESCRIPTION.toLowerCase()) tally('medications.csv', 'description reduced to generic name');
+  return [...result, generic];
 });
 
 await load('observations', ['DATE', 'PATIENT', 'CODE', 'DESCRIPTION', 'VALUE', 'UNITS'], (row, line) => {
@@ -185,8 +210,16 @@ db.exec(`
   COMMIT;
 `);
 
+const saveCount = db.prepare('INSERT INTO rule_counts VALUES (?, ?, ?)');
+for (const [id, rows] of counts) {
+  const [file, rule] = id.split('|');
+  saveCount.run(file, rule, rows);
+}
+
 console.log('Rejected rows:');
 console.table(db.prepare('SELECT file, reason, COUNT(*) AS rows FROM rejections GROUP BY file, reason').all());
 console.log('Fixed rows:');
 console.table(db.prepare('SELECT file, rule, COUNT(*) AS rows FROM fixes GROUP BY file, rule').all());
+console.log('Normalised rows:');
+console.table(db.prepare('SELECT file, rule, rows FROM rule_counts').all());
 db.close();

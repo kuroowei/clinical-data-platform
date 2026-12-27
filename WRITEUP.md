@@ -6,10 +6,22 @@ TypeScript on Node.js 24 with built-in SQLite, so no database server is needed. 
 ## Result
 66 patients, confirmed by a second calculation from the raw CSVs.
 
-## Data handling
-- 1,249 exact duplicate observations rejected.
-- 70 medication stop dates earlier than the start date blanked, keeping the rows.
-- Unit labels standardised: 30 to U/L, 12,773 globulin to g/dL (values matched g/dL), 14,640 eGFR to mL/min/{1.73_m2}.
+## Data rules (rows affected)
+| Rule | Why | Rows |
+|---|---|---|
+| Reject exact duplicates (observations) | Repeats add no information | 1,249 |
+| Timestamps to calendar dates (medications) | One date format, date as written | 371,210 |
+| Timestamps to calendar dates (observations) | Same | 1,479,160 |
+| Drug description to generic name | Query by drug, not brand or dose | 369,919 |
+| Keep blank stop date (conditions) | No end recorded | 22,007 |
+| Keep blank stop date (medications) | No end recorded | 11,819 |
+| Keep blank death date (patients) | No death recorded | 2,000 |
+| Blank a stop date earlier than start (medications) | Start date is still usable | 70 |
+| Relabel g/L as g/dL (globulin) | Values matched g/dL | 12,773 |
+| Relabel mL/min as mL/min/{1.73_m2} (eGFR) | One unit per test | 14,640 |
+| Relabel [iU]/L as U/L | Same unit, different label | 30 |
+
+No rows in the provided data were rejected for an unknown patient, invalid date, date before birth, missing code, blank lab value or unexpected unit.
 
 ## Privacy
 Patient IDs become keyed hashes, stable while the key file is kept. Names, addresses and ID numbers are dropped, not replaced, because no query needs them. The API returns counts only and refuses small groups.
@@ -32,5 +44,5 @@ An independent raw-CSV cross-check of the research answer, suggested by the AI, 
 
 ## AI log
 - **Used for:** choosing the problem, design, code, tests, debugging and this write-up (Claude).
-- **Got wrong:** the first ingestion rejected 70 valid medication rows because of bad stop dates. The API reported it was running when its port was busy, which caused a misleading test failure.
-- **Changed:** those rows are now kept with the stop date blanked, and a busy port now stops the API with an error.
+- **Got wrong:** the first ingestion rejected 70 valid medication rows because of bad stop dates. The API reported it was running when its port was busy, which caused a misleading test failure. The rules report left out date, drug-name and blank-date counts.
+- **Changed:** those rows are now kept with the stop date blanked, a busy port now stops the API with an error, and the missing counts were added.
