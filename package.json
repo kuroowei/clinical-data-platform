@@ -6,7 +6,8 @@
   "scripts": {
     "test": "node src/test-bad-inputs.ts",
     "pipeline": "node src/pipeline.ts",
-    "api": "node src/api.ts"
+    "api": "node src/api.ts",
+    "typecheck": "tsc"
   },
   "keywords": [],
   "author": "",
