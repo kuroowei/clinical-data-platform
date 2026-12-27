@@ -59,4 +59,10 @@ app.get('/count/lab', (req, res) => {
 
 app.use((_req, res) => void res.status(404).json({ error: 'Unknown endpoint' }));
 
-app.listen(3000, '127.0.0.1', () => console.log('Query API on http://127.0.0.1:3000'));
+app.listen(3000, '127.0.0.1', (error?: Error) => {
+  if (error) {
+    console.error(`Could not start the API: ${error.message}`);
+    process.exit(1);
+  }
+  console.log('Query API on http://127.0.0.1:3000');
+});
